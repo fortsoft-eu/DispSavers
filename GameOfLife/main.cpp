@@ -1063,20 +1063,28 @@ static void PrintReport() {
     HWND window = GetParent(edit);
     wchar_t title[MAX_PATH] = {};
     GetWindowTextW(window, title, ARRAYSIZE(title));
-    if (UseModernPrintDialog()) {
+    if (UseModernPrintDialog() && !IsUserAnAdmin()) {
         PrintJob* snapshot = CapturePrintJob(informationOwner, edit, title, printSettings.GetMargins());
-        modernPrint = snapshot
-            ? CreateModernPrint(snapshot, printSettings, modernPrintCompleteMessage)
-            : nullptr;
-        HRESULT result = modernPrint ? ShowModernPrint(modernPrint, window) : E_OUTOFMEMORY;
-        if (FAILED(result)) {
+        if (snapshot == nullptr) {
+            MessageBoxW(window, T(TXT_PRINT_FAILED), PRODUCT_NAME, MB_OK | MB_ICONERROR);
+            return;
+        }
+        modernPrint = CreateModernPrint(snapshot, printSettings, modernPrintCompleteMessage);
+        if (modernPrint == nullptr) {
+            MessageBoxW(window, T(TXT_PRINT_FAILED), PRODUCT_NAME, MB_OK | MB_ICONERROR);
+            return;
+        }
+        HRESULT result = ShowModernPrint(modernPrint, window);
+        if (SUCCEEDED(result)) {
+            return;
+        }
+        if (modernPrint != nullptr) {
             CloseModernPrint(modernPrint);
             modernPrint = nullptr;
-            if (result != HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
-                MessageBoxW(window, T(TXT_PRINT_FAILED), PRODUCT_NAME, MB_OK | MB_ICONERROR);
-            }
         }
-        return;
+        if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED) || informationClosing || !IsWindow(window)) {
+            return;
+        }
     }
     wchar_t error[512] = {};
     printDialogOpen = true;
