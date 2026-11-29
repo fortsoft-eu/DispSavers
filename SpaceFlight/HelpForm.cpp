@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  **
- * Last modified for version 1.3.3.0
+ * Last modified for version 1.3.3.1
  */
 
 #define NOMINMAX
@@ -207,7 +207,12 @@ void HelpForm::Layout() const {
 }
 
 /// Handles this form's native commands, layout, theme, DPI changes and resource cleanup.
-INT_PTR HelpForm::HandleMessage(UINT message, WPARAM wParam, LPARAM) {
+INT_PTR HelpForm::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
+    UNREFERENCED_PARAMETER(lParam);
+    if (message == WM_HELP) {
+        SendMessageW(ownerWindow, WM_COMMAND, ID_HELP_CONTENTS, 0);
+        return TRUE;
+    }
     if (message == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_SCREENSAVE && ShouldInhibitScreenSaver()) {
         return TRUE;
     }

@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  **
- * Last modified for version 1.3.2.2
+ * Last modified for version 1.3.3.1
  */
 
 #define NOMINMAX
@@ -3146,6 +3146,11 @@ static INT_PTR CALLBACK RecordingSettingsProc(HWND window, UINT msg, WPARAM wPar
         return TRUE;
     }
     switch (msg) {
+        case WM_HELP:
+            if (data) {
+                SendMessageW(data->owner, WM_COMMAND, ID_HELP, 0);
+            }
+            return TRUE;
         case WM_COMMAND:
             if (!data) {
                 break;
@@ -4068,6 +4073,12 @@ static LRESULT CALLBACK RenderProc(HWND window, UINT msg, WPARAM wParam, LPARAM 
     }
     RenderSurface* surface = reinterpret_cast<RenderSurface*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     switch (msg) {
+        case WM_HELP:
+            if (app && app->controlWindow) {
+                SendMessageW(app->controlWindow, WM_COMMAND, ID_HELP, 0);
+                return TRUE;
+            }
+            break;
         case WM_DPICHANGED:
         case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
@@ -5958,6 +5969,9 @@ static LRESULT CALLBACK SettingsProc(HWND window, UINT msg, WPARAM wParam, LPARA
         reinterpret_cast<SettingsWindowData*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     const HWND controls = SettingsContentWindow(window);
     switch (msg) {
+        case WM_HELP:
+            SendMessageW(window, WM_COMMAND, ID_HELP, 0);
+            return TRUE;
         case DM_GETDEFID:
             if (data) {
                 if (data->defaultButton && IsWindow(data->defaultButton)) {
@@ -6476,8 +6490,13 @@ static void CompletePatternCatalogLoad(bool succeeded, SettingsWindowData* data)
     }
 }
 
-/// Processes independent dialog keys only when that window owns the keyboard focus.
+/// Routes application Help and independent dialog keys for the focused window.
 static bool HandleInformationDialogMessage(MSG& msg) {
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_F1
+            && app && app->controlWindow) {
+        SendMessageW(app->controlWindow, WM_COMMAND, ID_HELP, 0);
+        return true;
+    }
     UpdateFindWindows(helpForm.GetWindow(), aboutForm.GetWindow());
     if (TranslateInformationMessage(msg)) {
         return true;
@@ -6502,7 +6521,11 @@ static bool HandleInformationDialogMessage(MSG& msg) {
 }
 
 /// Routes dialog-loop input through the information and recording-settings windows.
-bool TranslateModalInformationMessage(HWND, MSG& message) {
+bool TranslateModalInformationMessage(HWND owner, MSG& message) {
+    if (message.message == WM_KEYDOWN && message.wParam == VK_F1) {
+        SendMessageW(owner, WM_COMMAND, ID_HELP, 0);
+        return true;
+    }
     return HandleInformationDialogMessage(message);
 }
 
