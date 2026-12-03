@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  **
- * Last modified for version 1.3.3.2
+ * Last modified for version 1.3.3.3
  */
 
 #define NOMINMAX
@@ -364,7 +364,9 @@ struct RecordingWindowData {
     HWND owner = nullptr;
     AppLanguage language = LANG_EN_US;
     HFONT font = nullptr;
+    SIZE contentSize{};
     bool initialized = false;
+    bool updatingLayout = false;
 };
 
 /// Retains native Unicode line-break analysis for the last information-edit text.
@@ -464,6 +466,24 @@ static HWND FindSettingsTabTarget(HWND parent, const SettingsWindowData& data, H
 
 /// Updates the language and presentation mode of all open information windows.
 static void RefreshInformationWindows(AppLanguage language, bool appMode);
+
+/// Recomputes scroll ranges and preserves current virtual-content position.
+static void UpdateSettingsScrollBars(HWND window, int contentWidth, int contentHeight, bool initialize);
+
+/// Applies one horizontal or vertical scroll-bar request.
+static bool ScrollSettingsWindow(HWND window, int bar, int request);
+
+/// Converts a mouse-wheel gesture into virtual-content scrolling.
+static bool ScrollSettingsWheel(HWND window, WPARAM wParam);
+
+/// Clamps and applies an absolute settings scroll position.
+static void SetSettingsScrollPosition(HWND window, int bar, int requestedPosition);
+
+/// Scrolls the virtual client just enough to expose the newly focused control.
+static void EnsureSettingsControlVisible(HWND window, HWND control);
+
+/// Subclasses every tab stop that participates in explicit focus navigation.
+static void InstallSettingsTabNavigation(HWND window);
 
 /// Refreshes localized recording captions and metrics without replacing unconfirmed choices.
 static void RefreshRecordingSettingsWindow(HWND window, RecordingWindowData& data);
@@ -3368,13 +3388,6 @@ static void UpdateSettingsControlMetrics(HWND window) {
     }
 }
 
-/// Returns the visible client height of the scrollable settings content.
-static int SettingsViewportHeight(HWND window, const SettingsWindowData& data) {
-    RECT client{};
-    GetClientRect(data.contentWindow ? data.contentWindow : window, &client);
-    return std::max(0L, client.bottom - client.top);
-}
-
 /// Sizes the settings panel above the fixed status bar without changing control geometry.
 static void LayoutSettingsContent(HWND window, const SettingsWindowData& data) {
     if (!data.contentWindow) {
@@ -3414,7 +3427,7 @@ static void MoveSettingsChildren(HWND window, int deltaX, int deltaY) {
 }
 
 /// Recomputes scroll ranges and preserves current virtual-content position.
-static void UpdateSettingsScrollBars(HWND window, SettingsWindowData& data, bool initialize) {
+static void UpdateSettingsScrollBars(HWND window, int contentWidth, int contentHeight, bool initialize) {
     window = SettingsContentWindow(window);
     RECT client{};
     GetClientRect(window, &client);
@@ -3422,12 +3435,12 @@ static void UpdateSettingsScrollBars(HWND window, SettingsWindowData& data, bool
     const ScrollBarData bars[]{
         ScrollBarData{
             SB_HORZ,
-            data.contentWidth,
+            contentWidth,
             static_cast<UINT>(std::max(0L, client.right - client.left))
         }, ScrollBarData{
             SB_VERT,
-            data.contentHeight,
-            static_cast<UINT>(SettingsViewportHeight(window, data))
+            contentHeight,
+            static_cast<UINT>(std::max(0L, client.bottom - client.top))
         }
     };
     for (const ScrollBarData& bar : bars) {
@@ -3537,6 +3550,11 @@ static bool ScrollSettingsWheel(HWND window, WPARAM wParam) {
 /// Clamps and applies an absolute settings scroll position.
 static void SetSettingsScrollPosition(HWND window, int bar, int requestedPosition) {
     window = SettingsContentWindow(window);
+    const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+    const LONG_PTR flag = bar == SB_HORZ ? WS_HSCROLL : WS_VSCROLL;
+    if ((style & flag) == 0) {
+        return;
+    }
     SCROLLINFO information{};
     information.cbSize = sizeof(information);
     information.fMask = SIF_ALL;
@@ -3558,7 +3576,7 @@ static void SetSettingsScrollPosition(HWND window, int bar, int requestedPositio
 }
 
 /// Scrolls the virtual client just enough to expose the newly focused control.
-static void EnsureSettingsControlVisible(HWND window, SettingsWindowData& data, HWND control) {
+static void EnsureSettingsControlVisible(HWND window, HWND control) {
     window = SettingsContentWindow(window);
     if (!control || GetParent(control) != window) {
         return;
@@ -3587,7 +3605,7 @@ static void EnsureSettingsControlVisible(HWND window, SettingsWindowData& data, 
     vertical.cbSize = sizeof(vertical);
     vertical.fMask = SIF_POS;
     if (GetScrollInfo(window, SB_VERT, &vertical)) {
-        const int viewportHeight = SettingsViewportHeight(window, data);
+        const int viewportHeight = static_cast<int>(client.bottom - client.top);
         const int controlHeight = static_cast<int>(rect.bottom - rect.top);
         int requested = vertical.nPos;
         if (rect.top < margin) {
@@ -3635,7 +3653,7 @@ static LRESULT CALLBACK SettingsTabStopSubclass(HWND control, UINT msg, WPARAM w
     HWND parent = GetParent(control);
     SettingsWindowData* data =
         reinterpret_cast<SettingsWindowData*>(GetWindowLongPtrW(parent, GWLP_USERDATA));
-    if (msg == WM_SETFONT || msg == WM_THEMECHANGED || msg == WM_DPICHANGED_AFTERPARENT) {
+    if (data && (msg == WM_SETFONT || msg == WM_THEMECHANGED || msg == WM_DPICHANGED_AFTERPARENT)) {
         PostMessageW(GetAncestor(control, GA_ROOT), UPDATE_SETTINGS_CONTROL_METRICS, 0, 0);
     }
     if (msg == WM_SETFOCUS) {
@@ -4913,6 +4931,79 @@ static SIZE LayoutRecordingSettings(HWND window) {
     return size;
 }
 
+/// Fits virtual content into the monitor work area and returns the required native scroll-bar styles.
+static DWORD FitSettingsContent(HWND window, HWND contentWindow, const SIZE& contentSize) {
+    RECT client{};
+    RECT outer{};
+    GetClientRect(window, &client);
+    GetWindowRect(window, &outer);
+    int frameWidth = outer.right - outer.left - client.right;
+    int frameHeight = outer.bottom - outer.top - client.bottom;
+    if (window == contentWindow) {
+        const LONG_PTR windowStyle = GetWindowLongPtrW(window, GWL_STYLE);
+        if (windowStyle & WS_VSCROLL) {
+            frameWidth -= GetSystemMetrics(SM_CXVSCROLL);
+        }
+        if (windowStyle & WS_HSCROLL) {
+            frameHeight -= GetSystemMetrics(SM_CYHSCROLL);
+        }
+    }
+    MONITORINFO monitor{ sizeof(monitor) };
+    GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
+    const int workWidth = monitor.rcWork.right - monitor.rcWork.left;
+    const int workHeight = monitor.rcWork.bottom - monitor.rcWork.top;
+    const int desiredWidth = contentSize.cx + frameWidth;
+    const int desiredHeight = contentSize.cy + frameHeight;
+    const int verticalWidth = GetSystemMetrics(SM_CXVSCROLL);
+    const int horizontalHeight = GetSystemMetrics(SM_CYHSCROLL);
+    bool horizontal = desiredWidth > workWidth;
+    bool vertical = desiredHeight > workHeight;
+    int width = 0;
+    int height = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        width = std::min(workWidth, desiredWidth + (vertical ? verticalWidth : 0));
+        height = std::min(workHeight, desiredHeight + (horizontal ? horizontalHeight : 0));
+        horizontal = width - (vertical ? verticalWidth : 0) < desiredWidth;
+        vertical = height - (horizontal ? horizontalHeight : 0) < desiredHeight;
+    }
+    width = std::min(workWidth, desiredWidth + (vertical ? verticalWidth : 0));
+    height = std::min(workHeight, desiredHeight + (horizontal ? horizontalHeight : 0));
+    const DWORD scrollStyle = (horizontal ? WS_HSCROLL : 0) | (vertical ? WS_VSCROLL : 0);
+    const LONG_PTR previousStyle = GetWindowLongPtrW(contentWindow, GWL_STYLE);
+    const LONG_PTR style = previousStyle & ~(WS_HSCROLL | WS_VSCROLL) | scrollStyle;
+    if (style != previousStyle) {
+        SetWindowLongPtrW(contentWindow, GWL_STYLE, style);
+        SetWindowPos(contentWindow, nullptr, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+    const int x = std::clamp(static_cast<int>(outer.left), static_cast<int>(monitor.rcWork.left),
+        static_cast<int>(monitor.rcWork.right) - width);
+    const int y = std::clamp(static_cast<int>(outer.top), static_cast<int>(monitor.rcWork.top),
+        static_cast<int>(monitor.rcWork.bottom) - height);
+    SetWindowPos(window, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    return scrollStyle;
+}
+
+/// Fits recording settings to the work area while preserving scroll position and control geometry.
+static void FitRecordingSettingsWindow(HWND window, RecordingWindowData& data) {
+    SCROLLINFO horizontal{};
+    horizontal.cbSize = sizeof(horizontal);
+    horizontal.fMask = SIF_POS;
+    GetScrollInfo(window, SB_HORZ, &horizontal);
+    SCROLLINFO vertical{};
+    vertical.cbSize = sizeof(vertical);
+    vertical.fMask = SIF_POS;
+    GetScrollInfo(window, SB_VERT, &vertical);
+    data.updatingLayout = true;
+    data.contentSize = LayoutRecordingSettings(window);
+    FitSettingsContent(window, window, data.contentSize);
+    UpdateSettingsScrollBars(window, data.contentSize.cx, data.contentSize.cy, true);
+    SetSettingsScrollPosition(window, SB_HORZ, horizontal.nPos);
+    SetSettingsScrollPosition(window, SB_VERT, vertical.nPos);
+    EnsureSettingsControlVisible(window, GetFocus());
+    data.updatingLayout = false;
+}
+
 /// Recreates the shared system font and recalculates dialog geometry after metric, theme or DPI changes.
 static void RefreshRecordingSettingsFont(HWND window, RecordingWindowData& data) {
     programIcons.Apply(window);
@@ -4927,13 +5018,7 @@ static void RefreshRecordingSettingsFont(HWND window, RecordingWindowData& data)
     } else {
         data.font = previous;
     }
-    const SIZE size = LayoutRecordingSettings(window);
-    RECT bounds{ 0, 0, size.cx, size.cy };
-    const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE));
-    const DWORD extendedStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_EXSTYLE));
-    AdjustWindowRectEx(&bounds, style, FALSE, extendedStyle);
-    SetWindowPos(window, nullptr, 0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top,
-        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    FitRecordingSettingsWindow(window, data);
 }
 
 /// Refreshes localized recording captions and fits the buttons without altering unconfirmed choices.
@@ -4957,7 +5042,7 @@ static void RefreshRecordingSettingsWindow(HWND window, RecordingWindowData& dat
         GetLocalizedText(commonLanguage, TXT_OK));
     SetDlgItemTextW(window, IDCANCEL,
         GetLocalizedText(commonLanguage, TXT_CANCEL));
-    LayoutRecordingSettings(window);
+    FitRecordingSettingsWindow(window, data);
 }
 
 /// Restores saved recording-window coordinates or centers its first opening, using shared work-area clamping.
@@ -5010,6 +5095,8 @@ static void InitializeRecordingSettings(HWND window, RecordingWindowData& data) 
     RefreshRecordingSettingsWindow(window, data);
     RefreshRecordingSettingsFont(window, data);
     RestoreRecordingSettingsPosition(window, data);
+    FitRecordingSettingsWindow(window, data);
+    InstallSettingsTabNavigation(window);
 }
 
 /// Saves confirmed output choices without altering an active recording session.
@@ -5035,6 +5122,29 @@ static INT_PTR CALLBACK RecordingSettingsProc(HWND window, UINT msg, WPARAM wPar
         return TRUE;
     }
     switch (msg) {
+        case WM_SIZE:
+            if (data && !data->updatingLayout && wParam != SIZE_MINIMIZED) {
+                UpdateSettingsScrollBars(window, data->contentSize.cx, data->contentSize.cy, false);
+            }
+            return TRUE;
+        case WM_HSCROLL:
+            if (lParam == 0 && ScrollSettingsWindow(window, SB_HORZ, LOWORD(wParam))) {
+                return TRUE;
+            }
+            break;
+        case WM_VSCROLL:
+            if (lParam == 0 && ScrollSettingsWindow(window, SB_VERT, LOWORD(wParam))) {
+                return TRUE;
+            }
+            break;
+        case WM_MOUSEWHEEL:
+            if (ScrollSettingsWheel(window, wParam)) {
+                return TRUE;
+            }
+            break;
+        case ENSURE_SETTINGS_CONTROL_VISIBLE:
+            EnsureSettingsControlVisible(window, reinterpret_cast<HWND>(wParam));
+            return TRUE;
         case WM_HELP:
             if (data) {
                 SendMessageW(data->owner, WM_COMMAND, ID_HELP, 0);
@@ -5075,6 +5185,9 @@ static INT_PTR CALLBACK RecordingSettingsProc(HWND window, UINT msg, WPARAM wPar
             }
             break;
         case WM_EXITSIZEMOVE:
+            if (data) {
+                FitRecordingSettingsWindow(window, *data);
+            }
             SaveRecordingSettingsPosition(window, data);
             return TRUE;
         case WM_DPICHANGED:
@@ -5088,6 +5201,7 @@ static INT_PTR CALLBACK RecordingSettingsProc(HWND window, UINT msg, WPARAM wPar
             return TRUE;
         case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
+        case WM_DISPLAYCHANGE:
             if (data) {
                 RefreshRecordingSettingsFont(window, *data);
             }
@@ -5258,7 +5372,7 @@ static INT_PTR CALLBACK SettingsPanelProc(HWND window, UINT msg, WPARAM wParam, 
             return ForwardSettingsPanelNotification(window, msg, wParam, lParam);
         case WM_SIZE:
             if (data) {
-                UpdateSettingsScrollBars(window, *data, false);
+                UpdateSettingsScrollBars(window, data->contentWidth, data->contentHeight, false);
             }
             return TRUE;
     }
@@ -5349,7 +5463,7 @@ static LRESULT CreateSettingsControls(HWND window, SettingsWindowData& data) {
     UpdateSettingsControlMetrics(window);
     LayoutSettingsContent(window, data);
     InstallSettingsTabNavigation(panel);
-    UpdateSettingsScrollBars(window, data, true);
+    UpdateSettingsScrollBars(window, data.contentWidth, data.contentHeight, true);
     InitializeMonitorColumnWidths(GetDlgItem(panel, ID_MONITOR_LIST), data);
     return 0;
 }
@@ -5407,48 +5521,11 @@ static void FitSettingsWindow(HWND window, SettingsWindowData& data) {
         SendMessageW(app->status, WM_SIZE, 0, 0);
         GetWindowRect(app->status, &status);
     }
-    RECT client{};
-    RECT outer{};
-    GetClientRect(window, &client);
-    GetWindowRect(window, &outer);
-    const int frameWidth = outer.right - outer.left - client.right;
-    const int frameHeight = outer.bottom - outer.top - client.bottom;
     const int statusHeight = status.bottom - status.top;
-    MONITORINFO monitor{ sizeof(monitor) };
-    GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
-    const int workWidth = monitor.rcWork.right - monitor.rcWork.left;
-    const int workHeight = monitor.rcWork.bottom - monitor.rcWork.top;
-    const int desiredWidth = data.contentWidth + frameWidth;
-    const int desiredHeight = data.contentHeight + statusHeight + frameHeight;
-    const int verticalWidth = GetSystemMetrics(SM_CXVSCROLL);
-    const int horizontalHeight = GetSystemMetrics(SM_CYHSCROLL);
-    bool horizontal = desiredWidth > workWidth;
-    bool vertical = desiredHeight > workHeight;
-    int width = 0;
-    int height = 0;
-    for (int pass = 0; pass < 2; ++pass) {
-        width = std::min(workWidth, desiredWidth + (vertical ? verticalWidth : 0));
-        height = std::min(workHeight, desiredHeight + (horizontal ? horizontalHeight : 0));
-        horizontal = width - (vertical ? verticalWidth : 0) < desiredWidth;
-        vertical = height - (horizontal ? horizontalHeight : 0) < desiredHeight;
-    }
-    width = std::min(workWidth, desiredWidth + (vertical ? verticalWidth : 0));
-    height = std::min(workHeight, desiredHeight + (horizontal ? horizontalHeight : 0));
-    data.scrollStyle = (horizontal ? WS_HSCROLL : 0) | (vertical ? WS_VSCROLL : 0);
-    const LONG_PTR previousStyle = GetWindowLongPtrW(data.contentWindow, GWL_STYLE);
-    const LONG_PTR style = previousStyle & ~(WS_HSCROLL | WS_VSCROLL) | data.scrollStyle;
-    if (style != previousStyle) {
-        SetWindowLongPtrW(data.contentWindow, GWL_STYLE, style);
-        SetWindowPos(data.contentWindow, nullptr, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    }
-    const int x = std::clamp(static_cast<int>(outer.left), static_cast<int>(monitor.rcWork.left),
-        static_cast<int>(monitor.rcWork.right) - width);
-    const int y = std::clamp(static_cast<int>(outer.top), static_cast<int>(monitor.rcWork.top),
-        static_cast<int>(monitor.rcWork.bottom) - height);
-    SetWindowPos(window, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    const SIZE contentSize{ data.contentWidth, data.contentHeight + statusHeight };
+    data.scrollStyle = FitSettingsContent(window, data.contentWindow, contentSize);
     LayoutSettingsContent(window, data);
-    UpdateSettingsScrollBars(window, data, false);
+    UpdateSettingsScrollBars(window, data.contentWidth, data.contentHeight, false);
     UpdateSettingsTextControlLayout(window);
 }
 
@@ -5568,7 +5645,7 @@ static LRESULT CALLBACK SettingsProc(HWND window, UINT msg, WPARAM wParam, LPARA
             break;
         case ENSURE_SETTINGS_CONTROL_VISIBLE:
             if (data) {
-                EnsureSettingsControlVisible(window, *data, reinterpret_cast<HWND>(wParam));
+                EnsureSettingsControlVisible(window, reinterpret_cast<HWND>(wParam));
             }
             return 0;
         case RESTORE_SETTINGS_FOCUS:
@@ -5616,7 +5693,7 @@ static LRESULT CALLBACK SettingsProc(HWND window, UINT msg, WPARAM wParam, LPARA
             if (data) {
                 if (wParam != SIZE_MINIMIZED) {
                     LayoutSettingsContent(window, *data);
-                    UpdateSettingsScrollBars(window, *data, false);
+                    UpdateSettingsScrollBars(window, data->contentWidth, data->contentHeight, false);
                 }
             }
             return 0;
