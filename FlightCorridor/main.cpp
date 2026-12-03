@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  **
- * Last modified for version 1.3.3.1
+ * Last modified for version 1.3.3.2
  */
 
 #define NOMINMAX
@@ -121,6 +121,7 @@ constexpr UINT ENSURE_SETTINGS_CONTROL_VISIBLE = WM_APP + 1;
 constexpr UINT RESTORE_SETTINGS_FOCUS = WM_APP + 2;
 constexpr UINT ACTIVATE_APPLICATION_WINDOW = WM_APP + 3;
 constexpr UINT UPDATE_SETTINGS_ACTION_BUTTONS = WM_APP + 4;
+/// Nonzero wParam refreshes the system font before updating native control measurements.
 constexpr UINT UPDATE_SETTINGS_CONTROL_METRICS = WM_APP + 5;
 constexpr UINT UPDATE_MONITOR_ANIMATION_CONTROLS = WM_APP + 6;
 constexpr UINT_PTR INFORMATION_TEXT_SUBCLASS_ID = 0xF504;
@@ -3281,6 +3282,24 @@ static BOOL CALLBACK ApplySystemDialogFont(HWND child, LPARAM fontParameter) {
     return TRUE;
 }
 
+/// Applies the complete system message font to Settings and its descendants before releasing the old font.
+static bool RefreshSettingsFont(HWND window, SettingsWindowData& data) {
+    HFONT font = CreateSystemDialogFont(window);
+    if (font == nullptr) {
+        OutputDebugStringW(L"Could not recreate the Settings system font.\r\n");
+        return false;
+    }
+    HFONT previousFont = data.systemDialogFont;
+    data.systemDialogFont = font;
+    SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+    EnumChildWindows(window, ApplySystemDialogFont, reinterpret_cast<LPARAM>(font));
+    if (previousFont != nullptr) {
+        DeleteObject(previousFont);
+    }
+    RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    return true;
+}
+
 /// Aligns a settings push button or checkbox with adjacent text using their shared application font.
 /// Accounts for classic buttons' inclusive text rectangles and preserves size, horizontal position,
 /// and Z order.
@@ -5299,6 +5318,9 @@ static LRESULT CreateSettingsControls(HWND window, SettingsWindowData& data) {
     if (!data.contentWindow) {
         return -1;
     }
+    if (!RefreshSettingsFont(window, data)) {
+        return -1;
+    }
     if (data.appMode) {
         SendMessageW(app->status, WM_SETFONT, SendMessageW(window, WM_GETFONT, 0, 0), FALSE);
     } else if (!data.screenSaverSettings) {
@@ -5509,6 +5531,9 @@ static LRESULT CALLBACK SettingsProc(HWND window, UINT msg, WPARAM wParam, LPARA
             return 0;
         case UPDATE_SETTINGS_CONTROL_METRICS:
             if (data) {
+                if (wParam) {
+                    RefreshSettingsFont(window, *data);
+                }
                 programIcons.Apply(window);
                 UpdateSettingsControlMetrics(window);
                 if (data->contentWindow) {
@@ -5522,7 +5547,7 @@ static LRESULT CALLBACK SettingsProc(HWND window, UINT msg, WPARAM wParam, LPARA
         case WM_SETTINGCHANGE:
         case WM_DPICHANGED:
             if (data) {
-                PostMessageW(window, UPDATE_SETTINGS_CONTROL_METRICS, 0, 0);
+                PostMessageW(window, UPDATE_SETTINGS_CONTROL_METRICS, TRUE, 0);
             }
             break;
         case WM_DISPLAYCHANGE:
@@ -5537,7 +5562,7 @@ static LRESULT CALLBACK SettingsProc(HWND window, UINT msg, WPARAM wParam, LPARA
         case WM_THEMECHANGED:
         case WM_SYSCOLORCHANGE:
             if (data) {
-                PostMessageW(window, UPDATE_SETTINGS_CONTROL_METRICS, 0, 0);
+                PostMessageW(window, UPDATE_SETTINGS_CONTROL_METRICS, TRUE, 0);
                 RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             }
             break;
