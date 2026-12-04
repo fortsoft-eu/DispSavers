@@ -196,4 +196,7 @@ if errorlevel 1 exit /b %errorlevel%</Command>
   <ImportGroup Label="ExtensionTargets">
     <Import Project="..\BuildSigning.targets" />
   </ImportGroup>
+  <ItemGroup Label="PrepareResources">
+    <PreparePlainLibraryLicense Include="WebP" />
+  </ItemGroup>
 </Project>
