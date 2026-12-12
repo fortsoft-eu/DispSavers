@@ -105,7 +105,6 @@
     <None Include="..\license.txt">
       <Filter>Resource Files</Filter>
     </None>
-    <None Include="Resources.dll.packed" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="FindForm.cpp">

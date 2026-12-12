@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  **
- * Last modified for version 1.3.3.3
+ * Last modified for version 1.3.6.0
  */
 
 #define NOMINMAX
@@ -418,7 +418,6 @@ static bool informationClosing = false;
 static HelpForm helpForm;
 static AboutForm aboutForm;
 static PersistWindowState settingsWindowState;
-static PersistWindowState helpWindowState;
 static PersistWindowState aboutWindowState;
 static HWND recordingSettingsWindow = nullptr;
 
@@ -456,7 +455,7 @@ void UpdateComboBoxDropDownSize(HWND combo);
 static HWND FindSettingsTabTarget(HWND parent, const SettingsWindowData& data, HWND focused, bool backwards);
 
 /// Updates the language and presentation mode of all open information windows.
-static void RefreshInformationWindows(AppLanguage language, bool appMode);
+static void RefreshInformationWindows(AppLanguage language);
 
 /// Recomputes scroll ranges and preserves current virtual-content position.
 static void UpdateSettingsScrollBars(HWND window, int contentWidth, int contentHeight, bool initialize);
@@ -522,6 +521,103 @@ static LRESULT CALLBACK InformationModalFilter(int code, WPARAM wParam, LPARAM l
         return 1;
     }
     return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+/// Saves captured Help placement without committing pending animation preferences.
+static void SaveHelpWindowState(PersistWindowState* sender, const PersistWindowStateEventArgs&,
+        void* context) {
+    AppSettings* settings = static_cast<AppSettings*>(context);
+    if (settings != nullptr) {
+        settings->helpWindowState = sender->GetState();
+        SaveInformationWindowPositions(*settings);
+    }
+}
+
+/// Loads the Help template with the application's effective initial dialog font.
+DLGTEMPLATE* LoadHelpFormTemplate(HINSTANCE instance, HWND owner) {
+    return LoadSystemDialogTemplate(instance, IDD_HELP, owner);
+}
+
+/// Applies application-specific Help icons and native themes.
+void ApplyHelpFormStyle(HWND window) {
+    const int ids[] = {
+        ID_INFO_TEXT,
+        ID_INFO_CLOSE,
+        ID_INFO_SIZE_GRIP
+    };
+    for (int id : ids) {
+        SetWindowTheme(GetDlgItem(window, id), nullptr, nullptr);
+    }
+    SetWindowTheme(window, nullptr, nullptr);
+    ApplyInformationFormIcons(window, app->instance);
+}
+
+/// Updates the Help captions and text from the owning application's current preferences.
+void RefreshHelpForm(HWND window, HWND owner) {
+    const SettingsWindowData* data =
+        reinterpret_cast<const SettingsWindowData*>(GetWindowLongPtrW(owner, GWLP_USERDATA));
+    if (data == nullptr) {
+        return;
+    }
+    std::wstring title = std::wstring(PRODUCT_NAME) + L" — " + GetLocalizedText(data->language, TXT_HELP);
+    SetWindowTextW(window, title.c_str());
+    std::wstring text = InformationHelpText(data->language, data->appMode);
+    SetDlgItemTextW(window, ID_INFO_TEXT, text.c_str());
+    SetDlgItemTextW(window, ID_INFO_CLOSE, Mnemonic(data->language, TXT_CLOSE).c_str());
+}
+
+/// Attaches the application's Help text behavior and persisted placement.
+bool InitializeHelpForm(HWND window, HWND owner, PersistWindowState& placement) {
+    SettingsWindowData* data =
+        reinterpret_cast<SettingsWindowData*>(GetWindowLongPtrW(owner, GWLP_USERDATA));
+    if (data == nullptr || data->settings == nullptr) {
+        return false;
+    }
+    HWND text = GetDlgItem(window, ID_INFO_TEXT);
+    SendMessageW(text, EM_SETWORDBREAKPROC, 0, reinterpret_cast<LPARAM>(InformationWordBreakProc));
+    if (!SetWindowSubclass(text, InformationTextSubclassProc, INFORMATION_TEXT_SUBCLASS_ID, 0)) {
+        return false;
+    }
+    RefreshHelpForm(window, owner);
+    SendMessageW(text, EM_SETSEL, 0, 0);
+    placement.SetSavingOptions(PersistWindowStateSavingOptions::None);
+    placement.SetDetectionOptions(WindowDetectionOptions::NoDetection);
+    placement.SetUseWindowsDefaultLocation(false);
+    placement.SetUseWindowsDefaultSize(false);
+    placement.Load(data->settings->helpWindowState);
+    placement.SetDisableSaveSize(false);
+    placement.SetDisableSaveWindowState(false);
+    placement.SetSavedHandler(SaveHelpWindowState, data->settings);
+    const PersistWindowStateData& saved = placement.GetState();
+    bool defaultPosition = saved.x == CW_USEDEFAULT || saved.y == CW_USEDEFAULT;
+    if (defaultPosition && !PositionInformationWindowByWindowsDefault(window)
+            || !placement.Attach(window, "HelpForm")) {
+        return false;
+    }
+    UpdateInformationWindowsTopmost(owner);
+    return true;
+}
+
+/// Handles application-specific Help messages without changing the shared form's lifetime.
+INT_PTR HandleHelpFormMessage(HWND, HWND owner, PersistWindowState& placement, UINT message,
+        WPARAM wParam, LPARAM) {
+    if (message == WM_HELP) {
+        SendMessageW(owner, WM_COMMAND, ID_HELP_CONTENTS, 0);
+        return TRUE;
+    }
+    if (message == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_SCREENSAVE && ShouldInhibitScreenSaver()) {
+        return TRUE;
+    }
+    if (message == WM_NCDESTROY) {
+        ResetInformationWordBreak();
+        placement.SetSavedHandler(nullptr);
+    }
+    return FALSE;
+}
+
+/// Synchronizes application commands after Help is shown or closed.
+void HelpFormVisibilityChanged(HWND window, HWND) {
+    UpdateFindWindows(window, aboutForm.GetWindow());
 }
 
 /// Appends search and printing instructions to the selected application or screen-saver help.
@@ -3146,7 +3242,7 @@ static void ApplyLocalizedCaptions(HWND window, SettingsWindowData& data) {
     PopulateMonitorList(window, data);
     AssignSettingsMnemonics(window);
     UpdateSettingsTextControlLayout(window);
-    RefreshInformationWindows(data.language, data.appMode);
+    RefreshInformationWindows(data.language);
     data.updating = false;
     UpdateSettingsActionButtons(window);
 }
@@ -4547,8 +4643,8 @@ static void SaveFormPosition(HWND window, int* x, int* y) {
 }
 
 /// Relocalizes all currently open information and recording-settings windows.
-static void RefreshInformationWindows(AppLanguage language, bool appMode) {
-    helpForm.Refresh(language, appMode);
+static void RefreshInformationWindows(AppLanguage language) {
+    helpForm.RefreshLanguage();
     aboutForm.Refresh(language);
     SetInformationLanguage(language);
     UpdateFindWindows(helpForm.GetWindow(), aboutForm.GetWindow());
@@ -4562,12 +4658,12 @@ static void RefreshInformationWindows(AppLanguage language, bool appMode) {
     }
 }
 
-/// Refreshes both information forms from the owning settings window's current language and mode.
+/// Refreshes both information forms from the owning settings window's current language.
 void RefreshInformationWindows(HWND owner) {
     const SettingsWindowData* data =
         reinterpret_cast<const SettingsWindowData*>(GetWindowLongPtrW(owner, GWLP_USERDATA));
     if (data != nullptr) {
-        RefreshInformationWindows(data->language, data->appMode);
+        RefreshInformationWindows(data->language);
         InitializeInformationCommands(owner, helpForm.GetWindow(), aboutForm.GetWindow(), data->language);
     }
 }
@@ -4705,14 +4801,14 @@ bool PositionInformationWindowByWindowsDefault(HWND window) {
 }
 
 /// Creates or activates the independent Help or About form using the application's current preferences.
-static void ShowInformationWindow(HWND owner, bool help, AppLanguage language, bool appMode) {
+static void ShowInformationWindow(HWND owner, bool help, AppLanguage language) {
     const SettingsWindowData* settingsData =
         reinterpret_cast<const SettingsWindowData*>(GetWindowLongPtrW(owner, GWLP_USERDATA));
     if (settingsData == nullptr || settingsData->settings == nullptr) {
         return;
     }
     if (help) {
-        helpForm.Show(owner, app->instance, *settingsData->settings, helpWindowState, language, appMode);
+        helpForm.Show(owner);
     } else {
         aboutForm.Show(owner, app->instance, *settingsData->settings, aboutWindowState, language, false);
     }
@@ -5837,11 +5933,11 @@ static LRESULT CALLBACK SettingsProc(HWND window, UINT msg, WPARAM wParam, LPARA
                     return 0;
                 }
                 if (LOWORD(wParam) == ID_HELP) {
-                    ShowInformationWindow(window, true, data->language, data->appMode);
+                    ShowInformationWindow(window, true, data->language);
                     return 0;
                 }
                 if (LOWORD(wParam) == ID_ABOUT) {
-                    ShowInformationWindow(window, false, data->language, data->appMode);
+                    ShowInformationWindow(window, false, data->language);
                     return 0;
                 }
                 if (LOWORD(wParam) == ID_PREVIEW_TOGGLE && data->screenSaverSettings) {
@@ -7134,5 +7230,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE previousInstan
     }
     delete appSettingsData;
     app = nullptr;
-    return application.selfTestFailed ? 2 : 0;
+    if (application.selfTestFailed) {
+        return 2;
+    }
+    return 0;
 }

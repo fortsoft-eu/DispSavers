@@ -169,7 +169,6 @@ if errorlevel 1 exit /b %errorlevel%</Command>
     <None Include="prepare.ps1" />
     <None Include="ResourcePacker.cs" />
     <None Include="ResourceIcons.cs" />
-    <None Include="Resources.dll.packed" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="FlightCorridorScr.vcxproj">

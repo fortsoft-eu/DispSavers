@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  **
- * Last modified for version 1.3.2.2
+ * Last modified for version 1.3.6.0
  */
 
 #pragma once
@@ -34,6 +34,7 @@
 #include <vector>
 
 struct AppSettings;
+class PersistWindowState;
 class ProgramIcons;
 
 enum AppLanguage : int;
@@ -194,3 +195,22 @@ void ApplyInformationFormIcons(HWND window, HINSTANCE instance, int iconIndex = 
 bool TranslateModalInformationMessage(HWND owner, MSG& message);
 INT_PTR ShowModalInformationForm(HINSTANCE instance, const DLGTEMPLATE* definition, HWND owner,
     DLGPROC procedure, LPARAM parameter);
+
+/// Applies application-specific Help icons and native themes.
+void ApplyHelpFormStyle(HWND window);
+
+/// Updates the Help captions and text from the owning application's current preferences.
+void RefreshHelpForm(HWND window, HWND owner);
+
+/// Attaches the application's Help text behavior and persisted placement.
+bool InitializeHelpForm(HWND window, HWND owner, PersistWindowState& placement);
+
+/// Handles application-specific Help messages without changing the shared form's lifetime.
+INT_PTR HandleHelpFormMessage(HWND window, HWND owner, PersistWindowState& placement, UINT message,
+    WPARAM wParam, LPARAM lParam);
+
+/// Synchronizes application commands after Help is shown or closed.
+void HelpFormVisibilityChanged(HWND window, HWND owner);
+
+/// Loads the Help template with the application's effective initial dialog font.
+DLGTEMPLATE* LoadHelpFormTemplate(HINSTANCE instance, HWND owner);
