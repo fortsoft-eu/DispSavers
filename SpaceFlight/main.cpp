@@ -1196,7 +1196,7 @@ static bool TranslateInformationMessage(MSG& message) {
             && (active == informationHelpWindow || active == informationAboutWindow)) {
         bool control = GetKeyState(VK_CONTROL) < 0;
         if (control && message.wParam == L'F') {
-            find.Show(informationOwner);
+            find.Show(informationOwner, app->settings.GetRegistryPath());
             return true;
         }
         if (message.wParam == VK_F3) {

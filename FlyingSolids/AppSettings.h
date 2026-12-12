@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  **
- * Last modified for version 1.3.0.0
+ * Last modified for version 1.3.6.0
  */
 
 #pragma once
@@ -119,6 +119,9 @@ struct AppSettings {
 
     /// Enables or disables one solid kind on the selected display identities.
     void SetMonitorSolid(const std::vector<std::wstring>& devices, unsigned index, bool enabled);
+
+    /// Returns the registry branch of the loaded profile.
+    const wchar_t* GetRegistryPath() const;
 
     /// Loads the selected profile from the current user's registry hive.
     void Load(SettingsProfile selectedProfile);

@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  **
- * Last modified for version 1.3.0.0
+ * Last modified for version 1.3.6.0
  */
 
 #define NOMINMAX
@@ -51,8 +51,11 @@ constexpr wchar_t PREVENT_SCREEN_SAVER_VALUE_NAME[] = L"PreventScreenSaver";
 constexpr AnimationProperty NUMERIC_ANIMATION_PROPERTIES[]{ AnimationProperty::ObjectSpeed };
 
 /// Returns the registry branch assigned to a settings profile.
-static const wchar_t* RegistryPath(SettingsProfile profile) {
-    return profile == SettingsProfile::ScreenSaver ? SCREEN_SAVER_REGISTRY_PATH : STANDALONE_REGISTRY_PATH;
+const wchar_t* AppSettings::GetRegistryPath() const {
+    if (profile == SettingsProfile::ScreenSaver) {
+        return SCREEN_SAVER_REGISTRY_PATH;
+    }
+    return STANDALONE_REGISTRY_PATH;
 }
 
 /// Reads a DWORD using the requested value type and preserves the default on type or access failure.
@@ -364,7 +367,7 @@ void AppSettings::Load(SettingsProfile selectedProfile) {
     profile = selectedProfile;
     monitorAnimations.clear();
     HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, RegistryPath(profile), 0, KEY_READ, &key) == ERROR_SUCCESS) {
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, GetRegistryPath(), 0, KEY_READ, &key) == ERROR_SUCCESS) {
         ReadMonitorAnimations(key, *this);
         animationMonitorDevice = ReadString(key, ANIMATION_MONITOR_VALUE_NAME);
         selectedAnimationMonitors = ReadString(key, SELECTED_MONITORS_VALUE_NAME);
@@ -406,7 +409,7 @@ static void WriteWindowPositions(HKEY key, const AppSettings& settings) {
 /// Saves window positions and selected monitor rows without applying pending animation changes.
 void AppSettings::SaveWindowPositions() const {
     HKEY key = nullptr;
-    const LSTATUS createResult = RegCreateKeyExW(HKEY_CURRENT_USER, RegistryPath(profile), 0, nullptr, 0,
+    const LSTATUS createResult = RegCreateKeyExW(HKEY_CURRENT_USER, GetRegistryPath(), 0, nullptr, 0,
         KEY_WRITE, nullptr, &key, nullptr);
     if (createResult != ERROR_SUCCESS) {
         return;
@@ -419,7 +422,7 @@ void AppSettings::SaveWindowPositions() const {
 /// Persists the complete settings record in the active profile branch.
 void AppSettings::Save() const {
     HKEY key = nullptr;
-    const LSTATUS createResult = RegCreateKeyExW(HKEY_CURRENT_USER, RegistryPath(profile), 0, nullptr, 0,
+    const LSTATUS createResult = RegCreateKeyExW(HKEY_CURRENT_USER, GetRegistryPath(), 0, nullptr, 0,
         KEY_WRITE, nullptr, &key, nullptr);
     if (createResult != ERROR_SUCCESS) {
         return;

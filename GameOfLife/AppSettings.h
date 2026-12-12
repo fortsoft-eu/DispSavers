@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  **
- * Last modified for version 1.3.2.2
+ * Last modified for version 1.3.6.0
  */
 
 #pragma once
@@ -63,6 +63,9 @@ struct AppSettings {
     PersistWindowStateData helpWindowState;
     PersistWindowStateData aboutWindowState;
     SettingsProfile profile = SettingsProfile::Standalone;
+
+    /// Returns the registry branch of the loaded profile.
+    const wchar_t* GetRegistryPath() const;
 
     /// Loads and validates the selected profile while retaining defaults for missing values.
     void Load(SettingsProfile selectedProfile);
