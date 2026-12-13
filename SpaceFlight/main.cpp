@@ -1791,7 +1791,7 @@ static std::wstring TimestampedFileName(const wchar_t* extension) {
     SYSTEMTIME localTime{};
     GetLocalTime(&localTime);
     wchar_t name[96]{};
-    swprintf_s(name, L"%s-%04u-%02u-%02u-%02u-%02u-%02u.%s", PRODUCT_NAME, localTime.wYear, localTime.wMonth,
+    swprintf_s(name, L"%s-%04u%02u%02u-%02u%02u%02u.%s", PRODUCT_NAME, localTime.wYear, localTime.wMonth,
         localTime.wDay, localTime.wHour, localTime.wMinute, localTime.wSecond, extension);
     return name;
 }
