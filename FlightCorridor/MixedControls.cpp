@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  **
- * Last modified for version 1.3.0.0
+ * Last modified for version 1.3.6.1
  */
 
 #define NOMINMAX
@@ -61,9 +61,10 @@ static LRESULT CALLBACK MixedControlsProc(HWND window, UINT message, WPARAM wPar
 /// Finds state owned by this control subclass without changing the native window data.
 static MixedControlsState* ControlState(HWND window) {
     DWORD_PTR referenceData = 0;
-    return window && GetWindowSubclass(window, MixedControlsProc, MIXED_CONTROL_SUBCLASS, &referenceData)
-        ? reinterpret_cast<MixedControlsState*>(referenceData)
-        : nullptr;
+    if (window && GetWindowSubclass(window, MixedControlsProc, MIXED_CONTROL_SUBCLASS, &referenceData)) {
+        return reinterpret_cast<MixedControlsState*>(referenceData);
+    }
+    return nullptr;
 }
 
 /// Reports whether visual styles are active for Windows and the current application.
@@ -73,8 +74,8 @@ static bool AreVisualStylesActive() {
 
 /// Tests the native raster's RGB value without depending on its unused alpha byte.
 static bool IsPaintedPixel(const DWORD* pixels, LONG width, LONG x, LONG y, DWORD background) {
-    const std::size_t index =
-        static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
+    const std::size_t index = static_cast<std::size_t>(y) * static_cast<std::size_t>(width)
+        + static_cast<std::size_t>(x);
     return (pixels[index] & 0x00FFFFFF) != background;
 }
 
@@ -234,9 +235,10 @@ static int PushButtonThemeState(const NMCUSTOMDRAW& draw) {
     if ((draw.uItemState & CDIS_HOT) != 0) {
         return PBS_HOT;
     }
-    return (GetWindowLongPtrW(draw.hdr.hwndFrom, GWL_STYLE) & BS_TYPEMASK) == BS_DEFPUSHBUTTON
-        ? PBS_DEFAULTED
-        : PBS_NORMAL;
+    if ((GetWindowLongPtrW(draw.hdr.hwndFrom, GWL_STYLE) & BS_TYPEMASK) == BS_DEFPUSHBUTTON) {
+        return PBS_DEFAULTED;
+    }
+    return PBS_NORMAL;
 }
 
 /// Resolves the native unchecked-radio state without changing its hover, press or disabled appearance.
@@ -290,12 +292,20 @@ static void DrawMixedPushButtonText(const NMCUSTOMDRAW& draw, RECT content, bool
     caption.resize(static_cast<std::size_t>(length));
     const LRESULT uiState = SendMessageW(window, WM_QUERYUISTATE, 0, 0);
     UINT format = DT_SINGLELINE | DT_END_ELLIPSIS;
-    format |= (style & BS_CENTER) == BS_LEFT
-        ? DT_LEFT
-        : (style & BS_CENTER) == BS_RIGHT ? DT_RIGHT : DT_CENTER;
-    format |= (style & BS_VCENTER) == BS_TOP
-        ? DT_TOP
-        : (style & BS_VCENTER) == BS_BOTTOM ? DT_BOTTOM : DT_VCENTER;
+    if ((style & BS_CENTER) == BS_LEFT) {
+        format |= DT_LEFT;
+    } else if ((style & BS_CENTER) == BS_RIGHT) {
+        format |= DT_RIGHT;
+    } else {
+        format |= DT_CENTER;
+    }
+    if ((style & BS_VCENTER) == BS_TOP) {
+        format |= DT_TOP;
+    } else if ((style & BS_VCENTER) == BS_BOTTOM) {
+        format |= DT_BOTTOM;
+    } else {
+        format |= DT_VCENTER;
+    }
     if ((uiState & UISF_HIDEACCEL) != 0) {
         format |= DT_HIDEPREFIX;
     }
@@ -409,10 +419,11 @@ static LRESULT CALLBACK MixedControlsProc(HWND window, UINT message, WPARAM wPar
         return DefSubclassProc(window, message, wParam, lParam);
     }
     const LRESULT result = DefSubclassProc(window, message, wParam, lParam);
-    if (MixedControls::IsMixed(window) && (message == WM_THEMECHANGED
-        || message == WM_SYSCOLORCHANGE
-        || message == WM_SETTINGCHANGE
-        || message == WM_DPICHANGED_AFTERPARENT)) {
+    if (MixedControls::IsMixed(window)
+        && (message == WM_THEMECHANGED
+            || message == WM_SYSCOLORCHANGE
+            || message == WM_SETTINGCHANGE
+            || message == WM_DPICHANGED_AFTERPARENT)) {
         InvalidateMixedControl(window);
     }
     return result;
